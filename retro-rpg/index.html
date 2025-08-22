@@ -1,0 +1,1453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Retro RPG - Movement Foundation</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: #1a1a1a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: monospace;
+            color: white;
+        }
+        #gameContainer {
+            text-align: center;
+        }
+        #gameCanvas {
+            border: 2px solid #333;
+            background: #000;
+            image-rendering: pixelated;
+            image-rendering: -moz-crisp-edges;
+            image-rendering: crisp-edges;
+        }
+        #controls {
+            margin-top: 10px;
+            font-size: 12px;
+            color: #888;
+        }
+        #debug {
+            margin-top: 5px;
+            font-size: 11px;
+            color: #666;
+        }
+        #stats {
+            margin-top: 10px;
+            font-size: 14px;
+            text-align: left;
+            background: #222;
+            padding: 10px;
+            border-radius: 5px;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <h2>🎮 RETRO RPG - PHASE 1</h2>
+        <canvas id="gameCanvas" width="512" height="384"></canvas>
+        <div id="controls">WASD/Arrows: Move | SPACE: Interact | Y/N: Quest responses</div>
+        <div id="debug">Talk to NPCs, complete quests, and explore the world!</div>
+        <div id="stats">
+            <div>Position: <span id="playerPos">16, 16</span></div>
+            <div>Level: 1 | HP: 100/100</div>
+            <div><span id="inventory">Gold: 0</span></div>
+        </div>
+    </div>
+
+    <script>
+        class RetroRPG {
+            constructor() {
+                this.canvas = document.getElementById('gameCanvas');
+                this.ctx = this.canvas.getContext('2d');
+                this.ctx.imageSmoothingEnabled = false; // Pixel-perfect rendering
+                
+                // Game constants
+                this.TILE_SIZE = 16;
+                this.CANVAS_WIDTH = 512;
+                this.CANVAS_HEIGHT = 384;
+                
+                // Player properties
+                this.player = {
+                    x: 16,
+                    y: 16,
+                    direction: 'down',
+                    isMoving: false,
+                    animFrame: 0,
+                    moveSpeed: 2,
+                    level: 1,
+                    hp: 100,
+                    maxHp: 100,
+                    width: 8,
+                    height: 12,
+                    attack: 15,
+                    defense: 8,
+                    exp: 0,
+                    expToNext: 100
+                };
+                
+                // Combat state
+                this.inCombat = false;
+                this.currentEnemy = null;
+                this.combatTurn = 'player'; // 'player' or 'enemy'
+                this.combatLog = [];
+                this.combatActions = ['Attack', 'Defend', 'Flee'];
+                this.selectedAction = 0;
+                this.combatCooldown = 0;
+                
+                // Enemies
+                this.enemies = [
+                    {
+                        x: 150, y: 80, width: 12, height: 12, type: 'goblin',
+                        name: 'Forest Goblin', hp: 30, maxHp: 30, attack: 8, defense: 3,
+                        expReward: 25, goldReward: 15, alive: true, aggroRange: 40
+                    },
+                    {
+                        x: 350, y: 280, width: 14, height: 14, type: 'wolf',
+                        name: 'Dire Wolf', hp: 45, maxHp: 45, attack: 12, defense: 5,
+                        expReward: 35, goldReward: 20, alive: true, aggroRange: 35
+                    },
+                    {
+                        x: 80, y: 350, width: 16, height: 16, type: 'troll',
+                        name: 'Cave Troll', hp: 80, maxHp: 80, attack: 18, defense: 10,
+                        expReward: 60, goldReward: 40, alive: true, aggroRange: 30
+                    }
+                ];
+                
+                // World collision objects
+                this.collisionObjects = [
+                    {x: 64, y: 48, width: 12, height: 16, type: 'tree'},
+                    {x: 128, y: 96, width: 8, height: 6, type: 'rock'},
+                    {x: 200, y: 160, width: 12, height: 16, type: 'tree'},
+                    {x: 300, y: 200, width: 8, height: 6, type: 'rock'},
+                    {x: 400, y: 100, width: 12, height: 16, type: 'tree'},
+                    // Add some boundary walls
+                    {x: -10, y: 0, width: 10, height: this.CANVAS_HEIGHT, type: 'wall'},
+                    {x: this.CANVAS_WIDTH, y: 0, width: 10, height: this.CANVAS_HEIGHT, type: 'wall'},
+                    {x: 0, y: -10, width: this.CANVAS_WIDTH, height: 10, type: 'wall'},
+                    {x: 0, y: this.CANVAS_HEIGHT, width: this.CANVAS_WIDTH, height: 10, type: 'wall'}
+                ];
+                
+                // Interactive objects
+                this.interactiveObjects = [
+                    {x: 160, y: 120, width: 16, height: 16, type: 'chest', opened: false, contains: 'Gold Coin x5'},
+                    {x: 350, y: 150, width: 12, height: 8, type: 'sign', text: 'Welcome to the Ancient Forest!\nBeware of dangers ahead...'},
+                    {x: 250, y: 80, width: 16, height: 16, type: 'chest', opened: false, contains: 'Health Potion'},
+                    {x: 80, y: 300, width: 8, height: 8, type: 'coin', collected: false, value: 10},
+                    {x: 450, y: 200, width: 8, height: 8, type: 'coin', collected: false, value: 15},
+                    {x: 180, y: 250, width: 12, height: 8, type: 'sign', text: 'Ancient ruins lie to the east.\nMany treasures await the brave!'}
+                ];
+                
+                // NPCs with dialogue trees
+                this.npcs = [
+                    {
+                        x: 100, y: 200, width: 12, height: 16, type: 'villager',
+                        name: 'Old Hermit', direction: 'down',
+                        dialogueState: 'first_meeting',
+                        quests: {
+                            herb_collection: {
+                                given: false,
+                                completed: false,
+                                herbs_needed: 3,
+                                herbs_found: 0
+                            }
+                        },
+                        dialogues: {
+                            first_meeting: [
+                                'Ah, a young adventurer! I haven\'t seen',
+                                'another soul in these woods for months.',
+                                '',
+                                'These forests hold many secrets...',
+                                'and many dangers.'
+                            ],
+                            after_first: [
+                                'Hello again, brave one.',
+                                '',
+                                'I\'ve been studying these ancient woods',
+                                'for decades. Perhaps I could use your help?',
+                                '',
+                                'I need 3 Magic Herbs for my research.',
+                                'Will you help an old hermit? (Y/N)'
+                            ],
+                            quest_accepted: [
+                                'Wonderful! The herbs glow with a soft',
+                                'blue light. Look for them near the trees.',
+                                '',
+                                'Return when you find all 3.',
+                                'Be careful out there!'
+                            ],
+                            quest_reminder: [
+                                'Still looking for those Magic Herbs?',
+                                'You need more herbs.',
+                                '',
+                                'They glow with blue light near trees.'
+                            ],
+                            quest_complete: [
+                                'Amazing! You found all the herbs!',
+                                '',
+                                'Here, take this as payment.',
+                                'You\'ve earned 50 gold and my respect.',
+                                '',
+                                'The forest spirits smile upon you!'
+                            ],
+                            post_quest: [
+                                'Thank you again for your help!',
+                                '',
+                                'The herbs are helping my research greatly.',
+                                'May fortune favor your journey!'
+                            ]
+                        }
+                    },
+                    {
+                        x: 400, y: 50, width: 12, height: 16, type: 'guard',
+                        name: 'Forest Guard', direction: 'left',
+                        dialogueState: 'greeting',
+                        quests: {},
+                        dialogues: {
+                            greeting: [
+                                'Halt, traveler! I am the guardian',
+                                'of this forest.',
+                                '',
+                                'Many dangerous creatures lurk',
+                                'in the deeper woods.',
+                                '',
+                                'Stay on the paths and be careful!'
+                            ],
+                            after_greeting: [
+                                'The forest has been restless lately.',
+                                '',
+                                'Strange sounds echo from the ruins',
+                                'to the east. Proceed with caution.',
+                                '',
+                                'If you\'re brave enough, that is...'
+                            ]
+                        }
+                    },
+                    {
+                        x: 300, y: 300, width: 12, height: 16, type: 'merchant',
+                        name: 'Wandering Merchant', direction: 'up',
+                        dialogueState: 'shop_intro',
+                        quests: {},
+                        dialogues: {
+                            shop_intro: [
+                                'Welcome, welcome! I\'m a traveling',
+                                'merchant with the finest wares!',
+                                '',
+                                'Health Potion - 20 gold',
+                                'Magic Scroll - 50 gold',
+                                'Lucky Charm - 30 gold',
+                                '',
+                                'Come back when you have more gold!'
+                            ],
+                            after_purchase: [
+                                'Thank you for your business!',
+                                '',
+                                'Come back anytime!',
+                                'I always have new items arriving.'
+                            ],
+                            no_money: [
+                                'I\'m sorry, but you don\'t have',
+                                'enough gold for that item.',
+                                '',
+                                'Come back when your purse is heavier!'
+                            ]
+                        }
+                    }
+                ];
+
+                // Add magic herbs to interactive objects
+                this.interactiveObjects.push(
+                    {x: 90, y: 100, width: 8, height: 8, type: 'herb', collected: false, glowing: true},
+                    {x: 420, y: 250, width: 8, height: 8, type: 'herb', collected: false, glowing: true},
+                    {x: 200, y: 320, width: 8, height: 8, type: 'herb', collected: false, glowing: true}
+                );
+                
+                // Player inventory
+                this.inventory = {
+                    gold: 0,
+                    items: []
+                };
+                
+                // UI state
+                this.showingMessage = false;
+                this.currentMessage = '';
+                this.messageLines = [];
+                this.currentNPC = null;
+                this.awaitingInput = false;
+                this.showingCombat = false;
+                
+                // Animation timing
+                this.lastFrameTime = 0;
+                this.animationSpeed = 200; // ms per frame
+                
+                // Movement state
+                this.keys = {};
+                this.isMoving = false;
+                this.combatKeys = {};
+                
+                this.setupEventListeners();
+                this.gameLoop();
+            }
+
+            // --- NPCs ---
+            drawNPCs() {
+                if (!this.npcs) return;
+                this.npcs.forEach(npc => {
+                    const nx = Math.floor(npc.x);
+                    const ny = Math.floor(npc.y);
+                    
+                    this.ctx.save();
+                    this.ctx.translate(nx, ny);
+                    
+                    // NPC colors based on type
+                    let colors;
+                    if (npc.type === 'villager') {
+                        colors = {
+                            skin: '#FDBCB4',
+                            hair: '#696969', // Gray hair for hermit
+                            clothes: '#8B4513', // Brown robes
+                            accent: '#654321'
+                        };
+                    } else if (npc.type === 'guard') {
+                        colors = {
+                            skin: '#FDBCB4',
+                            hair: '#8B4513',
+                            clothes: '#4682B4', // Steel blue armor
+                            accent: '#C0C0C0' // Silver
+                        };
+                    } else if (npc.type === 'merchant') {
+                        colors = {
+                            skin: '#FDBCB4',
+                            hair: '#DAA520',
+                            clothes: '#9932CC', // Purple merchant robes
+                            accent: '#FFD700' // Gold trim
+                        };
+                    } else {
+                        colors = {
+                            skin: '#FDBCB4',
+                            hair: '#8B4513',
+                            clothes: '#555555',
+                            accent: '#AAAAAA'
+                        };
+                    }
+                    
+                    // Body
+                    this.ctx.fillStyle = colors.clothes;
+                    this.ctx.fillRect(-4, -2, 8, 10);
+                    
+                    // Head
+                    this.ctx.fillStyle = colors.skin;
+                    this.ctx.fillRect(-3, -8, 6, 6);
+                    
+                    // Hair
+                    this.ctx.fillStyle = colors.hair;
+                    this.ctx.fillRect(-3, -8, 6, 3);
+                    
+                    // Arms
+                    this.ctx.fillStyle = colors.skin;
+                    this.ctx.fillRect(-5, -1, 2, 5);
+                    this.ctx.fillRect(3, -1, 2, 5);
+                    
+                    // Legs
+                    this.ctx.fillStyle = colors.clothes;
+                    this.ctx.fillRect(-3, 6, 2, 4);
+                    this.ctx.fillRect(1, 6, 2, 4);
+                    
+                    // Eyes
+                    this.ctx.fillStyle = '#000';
+                    this.ctx.fillRect(-2, -6, 1, 1);
+                    this.ctx.fillRect(1, -6, 1, 1);
+                    
+                    // Special accessories
+                    if (npc.type === 'guard') {
+                        // Helmet
+                        this.ctx.fillStyle = colors.accent;
+                        this.ctx.fillRect(-4, -8, 8, 2);
+                    } else if (npc.type === 'merchant') {
+                        // Hat
+                        this.ctx.fillStyle = colors.accent;
+                        this.ctx.fillRect(-2, -10, 4, 3);
+                    } else if (npc.type === 'villager') {
+                        // Beard for hermit
+                        this.ctx.fillStyle = colors.hair;
+                        this.ctx.fillRect(-2, -3, 4, 3);
+                    }
+                    
+                    // Highlight if nearby
+                    if (this.isNearPlayer(npc, 20)) {
+                        this.ctx.strokeStyle = '#90EE90'; // Light green for NPCs
+                        this.ctx.lineWidth = 2;
+                        this.ctx.strokeRect(-6, -10, 12, 18);
+                        
+                        // Name tag
+                        this.ctx.fillStyle = '#000';
+                        this.ctx.fillRect(-20, -18, 40, 8);
+                        this.ctx.fillStyle = '#FFF';
+                        this.ctx.font = '6px monospace';
+                        this.ctx.textAlign = 'center';
+                        this.ctx.fillText(npc.name, 0, -12);
+                        this.ctx.textAlign = 'left';
+                    }
+                    
+                    this.ctx.restore();
+                });
+            }
+
+            startNPCDialogue(npc) {
+                this.currentNPC = npc;
+                const dialogue = this.getCurrentDialogue(npc);
+                this.showMessage(`${npc.name}:\n${dialogue.join('\n')}`);
+                
+                // Check if this dialogue requires input
+                if (npc.name === 'Old Hermit' && npc.dialogueState === 'after_first' && npc.quests.herb_collection && !npc.quests.herb_collection.given) {
+                    this.awaitingInput = true;
+                } else {
+                    this.advanceNPCState(npc);
+                }
+            }
+
+            getCurrentDialogue(npc) {
+                // Check quest states first
+                if (npc.quests && npc.quests.herb_collection) {
+                    const quest = npc.quests.herb_collection;
+                    if (quest.completed) {
+                        return npc.dialogues.post_quest;
+                    } else if (quest.given && quest.herbs_found >= (quest.herbs_needed || 3)) {
+                        return npc.dialogues.quest_complete;
+                    } else if (quest.given) {
+                        // Dynamic reminder text
+                        const remaining = (quest.herbs_needed || 3) - (quest.herbs_found || 0);
+                        return [
+                            'Still looking for those Magic Herbs?',
+                            `You need ${remaining} more.`,
+                            '',
+                            'They glow with blue light near trees.'
+                        ];
+                    }
+                }
+                return npc.dialogues[npc.dialogueState] || npc.dialogues.greeting || ['Hello, traveler!'];
+            }
+
+            advanceNPCState(npc) {
+                if (npc.name === 'Old Hermit') {
+                    if (npc.dialogueState === 'first_meeting') {
+                        npc.dialogueState = 'after_first';
+                    } else if (npc.dialogueState === 'quest_accepted') {
+                        npc.dialogueState = 'quest_reminder';
+                    } else if (npc.dialogueState === 'quest_complete') {
+                        npc.dialogueState = 'post_quest';
+                        if (npc.quests && npc.quests.herb_collection && !npc.quests.herb_collection.completed) {
+                            npc.quests.herb_collection.completed = true;
+                            this.inventory.gold += 50;
+                            this.updateInventoryDisplay();
+                        }
+                    }
+                } else if (npc.name === 'Forest Guard') {
+                    if (npc.dialogueState === 'greeting') {
+                        npc.dialogueState = 'after_greeting';
+                    }
+                }
+            }
+
+            handleQuestResponse(accepted) {
+                if (this.currentNPC && this.currentNPC.name === 'Old Hermit') {
+                    if (accepted) {
+                        if (this.currentNPC.quests && this.currentNPC.quests.herb_collection) {
+                            this.currentNPC.quests.herb_collection.given = true;
+                        }
+                        this.currentNPC.dialogueState = 'quest_accepted';
+                        this.showMessage(`${this.currentNPC.name}:\n${this.currentNPC.dialogues.quest_accepted.join('\n')}`);
+                    } else {
+                        this.showMessage(`${this.currentNPC.name}:\nI understand. Perhaps another time...`);
+                    }
+                }
+                this.awaitingInput = false;
+            }
+
+            dismissMessage() {
+                this.showingMessage = false;
+                this.currentMessage = '';
+                this.messageLines = [];
+                this.awaitingInput = false;
+                
+                if (this.currentNPC) {
+                    this.advanceNPCState(this.currentNPC);
+                    this.currentNPC = null;
+                }
+            }
+            
+            setupEventListeners() {
+                // Keyboard input
+                window.addEventListener('keydown', (e) => {
+                    this.keys[e.key.toLowerCase()] = true;
+                    this.keys[e.code] = true;
+                    
+                                    // Handle interaction
+                if (e.key === ' ' || e.key === 'Enter') {
+                    if (this.showingMessage) {
+                        this.dismissMessage();
+                    } else if (this.inCombat) {
+                        this.executeCombatAction();
+                    } else {
+                        this.checkForInteractions();
+                    }
+                }
+                    
+                                    // Handle NPC quest responses
+                if (this.awaitingInput && this.currentNPC) {
+                    if (e.key.toLowerCase() === 'y') {
+                        this.handleQuestResponse(true);
+                    } else if (e.key.toLowerCase() === 'n') {
+                        this.handleQuestResponse(false);
+                    }
+                }
+                
+                // Handle combat navigation
+                if (this.inCombat) {
+                    if (e.key === 'ArrowUp' || e.key === 'w') {
+                        this.selectedAction = (this.selectedAction - 1 + this.combatActions.length) % this.combatActions.length;
+                    } else if (e.key === 'ArrowDown' || e.key === 's') {
+                        this.selectedAction = (this.selectedAction + 1) % this.combatActions.length;
+                    }
+                }
+                
+                e.preventDefault();
+                });
+                
+                window.addEventListener('keyup', (e) => {
+                    this.keys[e.key.toLowerCase()] = false;
+                    this.keys[e.code] = false;
+                });
+            }
+            
+            handleInput() {
+                // Don't move while showing message or in combat
+                if (this.showingMessage || this.inCombat) return;
+                
+                const wasMoving = this.isMoving;
+                this.isMoving = false;
+                
+                // Check movement keys
+                if (this.keys['w'] || this.keys['ArrowUp']) {
+                    this.movePlayer(0, -this.player.moveSpeed);
+                    this.player.direction = 'up';
+                    this.isMoving = true;
+                }
+                if (this.keys['s'] || this.keys['ArrowDown']) {
+                    this.movePlayer(0, this.player.moveSpeed);
+                    this.player.direction = 'down';
+                    this.isMoving = true;
+                }
+                if (this.keys['a'] || this.keys['ArrowLeft']) {
+                    this.movePlayer(-this.player.moveSpeed, 0);
+                    this.player.direction = 'left';
+                    this.isMoving = true;
+                }
+                if (this.keys['d'] || this.keys['ArrowRight']) {
+                    this.movePlayer(this.player.moveSpeed, 0);
+                    this.player.direction = 'right';
+                    this.isMoving = true;
+                }
+                
+                this.player.isMoving = this.isMoving;
+                
+                // Reset animation frame when stopping
+                if (wasMoving && !this.isMoving) {
+                    this.player.animFrame = 0;
+                }
+                
+                // Check for enemy encounters
+                this.checkForEnemies();
+            }
+            
+            movePlayer(dx, dy) {
+                // Calculate new position
+                const newX = this.player.x + dx;
+                const newY = this.player.y + dy;
+                
+                // Check for collisions at the new position
+                if (!this.wouldCollide(newX, newY)) {
+                    this.player.x = newX;
+                    this.player.y = newY;
+                    
+                    // Update position display
+                    document.getElementById('playerPos').textContent = 
+                        `${Math.floor(this.player.x)}, ${Math.floor(this.player.y)}`;
+                }
+            }
+            
+            checkForEnemies() {
+                if (this.inCombat) return;
+                
+                this.enemies.forEach(enemy => {
+                    if (!enemy.alive) return;
+                    
+                    const distance = Math.sqrt(
+                        Math.pow(this.player.x - enemy.x, 2) + 
+                        Math.pow(this.player.y - enemy.y, 2)
+                    );
+                    
+                    if (distance <= enemy.aggroRange) {
+                        this.startCombat(enemy);
+                    }
+                });
+            }
+            
+            startCombat(enemy) {
+                this.inCombat = true;
+                this.currentEnemy = enemy;
+                this.combatTurn = 'player';
+                this.combatLog = [`A ${enemy.name} appears!`];
+                this.selectedAction = 0;
+                this.combatCooldown = 0;
+            }
+            
+            executeCombatAction() {
+                if (this.combatCooldown > 0) return;
+                
+                const action = this.combatActions[this.selectedAction];
+                
+                switch (action) {
+                    case 'Attack':
+                        this.playerAttack();
+                        break;
+                    case 'Defend':
+                        this.playerDefend();
+                        break;
+                    case 'Flee':
+                        this.playerFlee();
+                        break;
+                }
+            }
+            
+            playerAttack() {
+                const damage = Math.max(1, this.player.attack - this.currentEnemy.defense);
+                this.currentEnemy.hp -= damage;
+                this.combatLog.push(`You attack for ${damage} damage!`);
+                
+                if (this.currentEnemy.hp <= 0) {
+                    this.currentEnemy.alive = false;
+                    this.combatLog.push(`You defeated the ${this.currentEnemy.name}!`);
+                    this.combatLog.push(`+${this.currentEnemy.expReward} EXP, +${this.currentEnemy.goldReward} Gold`);
+                    
+                    // Rewards
+                    this.player.exp += this.currentEnemy.expReward;
+                    this.inventory.gold += this.currentEnemy.goldReward;
+                    this.updateInventoryDisplay();
+                    
+                    // Check level up
+                    if (this.player.exp >= this.player.expToNext) {
+                        this.levelUp();
+                    }
+                    
+                    this.endCombat();
+                } else {
+                    this.combatTurn = 'enemy';
+                    this.combatCooldown = 30;
+                    setTimeout(() => this.enemyTurn(), 1000);
+                }
+            }
+            
+            playerDefend() {
+                this.combatLog.push('You take a defensive stance!');
+                this.combatTurn = 'enemy';
+                this.combatCooldown = 30;
+                setTimeout(() => this.enemyTurn(), 1000);
+            }
+            
+            playerFlee() {
+                const fleeChance = Math.random();
+                if (fleeChance > 0.3) {
+                    this.combatLog.push('You successfully fled from battle!');
+                    this.endCombat();
+                } else {
+                    this.combatLog.push('You failed to flee!');
+                    this.combatTurn = 'enemy';
+                    this.combatCooldown = 30;
+                    setTimeout(() => this.enemyTurn(), 1000);
+                }
+            }
+            
+            enemyTurn() {
+                if (!this.inCombat || !this.currentEnemy) return;
+                
+                const damage = Math.max(1, this.currentEnemy.attack - this.player.defense);
+                this.player.hp -= damage;
+                this.combatLog.push(`${this.currentEnemy.name} attacks for ${damage} damage!`);
+                
+                if (this.player.hp <= 0) {
+                    this.player.hp = 0;
+                    this.combatLog.push('You have been defeated!');
+                    this.combatLog.push('Press SPACE to respawn...');
+                    this.combatCooldown = 0;
+                } else {
+                    this.combatTurn = 'player';
+                    this.combatCooldown = 0;
+                }
+            }
+            
+            endCombat() {
+                this.inCombat = false;
+                this.currentEnemy = null;
+                this.combatTurn = 'player';
+                this.combatLog = [];
+                this.selectedAction = 0;
+                this.combatCooldown = 0;
+            }
+            
+            levelUp() {
+                this.player.level++;
+                this.player.maxHp += 20;
+                this.player.hp = this.player.maxHp;
+                this.player.attack += 3;
+                this.player.defense += 2;
+                this.player.exp -= this.player.expToNext;
+                this.player.expToNext = Math.floor(this.player.expToNext * 1.5);
+                
+                this.combatLog.push(`Level Up! You are now level ${this.player.level}!`);
+                this.combatLog.push('HP +20, Attack +3, Defense +2');
+            }
+            
+            checkForInteractions() {
+                // Check NPCs first
+                const interactionRange = 20;
+                
+                // Check for NPCs
+                if (this.npcs && this.npcs.length > 0) {
+                    for (const npc of this.npcs) {
+                        const distance = Math.sqrt(
+                            Math.pow(this.player.x - npc.x, 2) + 
+                            Math.pow(this.player.y - npc.y, 2)
+                        );
+                        if (distance <= interactionRange) {
+                            this.startNPCDialogue(npc);
+                            return;
+                        }
+                    }
+                }
+                
+                // Check interactive objects
+                this.interactiveObjects.forEach(obj => {
+                    const distance = Math.sqrt(
+                        Math.pow(this.player.x - obj.x, 2) + 
+                        Math.pow(this.player.y - obj.y, 2)
+                    );
+                    
+                    if (distance <= interactionRange) {
+                        this.interactWith(obj);
+                    }
+                });
+            }
+            
+            interactWith(obj) {
+                switch (obj.type) {
+                    case 'chest':
+                        if (!obj.opened) {
+                            obj.opened = true;
+                            if (obj.contains.includes('Coin')) {
+                                const coinAmount = parseInt(obj.contains.match(/\d+/)[0]);
+                                this.inventory.gold += coinAmount;
+                                this.showMessage(`Found ${obj.contains}!\nTotal gold: ${this.inventory.gold}`);
+                            } else {
+                                this.inventory.items.push(obj.contains);
+                                this.showMessage(`Found ${obj.contains}!\nAdded to inventory.`);
+                            }
+                            this.updateInventoryDisplay();
+                        } else {
+                            this.showMessage('The chest is empty.');
+                        }
+                        break;
+                        
+                    case 'sign':
+                        this.showMessage(obj.text);
+                        break;
+                        
+                    case 'coin':
+                        if (!obj.collected) {
+                            obj.collected = true;
+                            this.inventory.gold += obj.value;
+                            this.showMessage(`Found ${obj.value} gold!\nTotal: ${this.inventory.gold} gold`);
+                            this.updateInventoryDisplay();
+                        }
+                        break;
+                    
+                    case 'herb':
+                        if (!obj.collected) {
+                            obj.collected = true;
+                            // Update quest progress if player has accepted
+                            const hermit = (this.npcs || []).find(n => n.name === 'Old Hermit');
+                            if (hermit && hermit.quests && hermit.quests.herb_collection && hermit.quests.herb_collection.given) {
+                                hermit.quests.herb_collection.herbs_found = (hermit.quests.herb_collection.herbs_found || 0) + 1;
+                                const found = hermit.quests.herb_collection.herbs_found;
+                                const needed = hermit.quests.herb_collection.herbs_needed || 3;
+                                if (found >= needed) {
+                                    this.showMessage('You found the last Magic Herb!\nReturn to the Old Hermit.');
+                                    hermit.dialogueState = 'quest_complete';
+                                } else {
+                                    this.showMessage(`You found a Magic Herb!\n(${found}/${needed})`);
+                                }
+                            } else {
+                                this.showMessage('You found a curious glowing herb.');
+                            }
+                        }
+                        break;
+                }
+            }
+            
+            showMessage(text) {
+                this.showingMessage = true;
+                this.currentMessage = text;
+                this.messageLines = text.split('\n');
+            }
+            
+            dismissMessage() {
+                this.showingMessage = false;
+                this.currentMessage = '';
+                this.messageLines = [];
+            }
+            
+            updateInventoryDisplay() {
+                const itemsText = this.inventory.items.length > 0 ? 
+                    ` | Items: ${this.inventory.items.length}` : '';
+                document.getElementById('inventory').textContent = 
+                    `Gold: ${this.inventory.gold}${itemsText}`;
+            }
+            
+            wouldCollide(x, y) {
+                // Create player bounding box at new position
+                const playerRect = {
+                    x: x - this.player.width / 2,
+                    y: y - this.player.height / 2,
+                    width: this.player.width,
+                    height: this.player.height
+                };
+                
+                // Check collision with all objects
+                return this.collisionObjects.some(obj => {
+                    const objRect = {
+                        x: obj.x - obj.width / 2,
+                        y: obj.y - obj.height / 2,
+                        width: obj.width,
+                        height: obj.height
+                    };
+                    
+                    return this.rectanglesCollide(playerRect, objRect);
+                });
+            }
+            
+            rectanglesCollide(rect1, rect2) {
+                return rect1.x < rect2.x + rect2.width &&
+                       rect1.x + rect1.width > rect2.x &&
+                       rect1.y < rect2.y + rect2.height &&
+                       rect1.y + rect1.height > rect2.y;
+            }
+            
+            updateAnimation(timestamp) {
+                if (this.player.isMoving) {
+                    if (timestamp - this.lastFrameTime > this.animationSpeed) {
+                        this.player.animFrame = (this.player.animFrame + 1) % 4;
+                        this.lastFrameTime = timestamp;
+                    }
+                }
+            }
+            
+            drawTileBackground() {
+                this.ctx.fillStyle = '#0a4a0a'; // Dark green grass color
+                this.ctx.fillRect(0, 0, this.CANVAS_WIDTH, this.CANVAS_HEIGHT);
+                
+                // Draw a simple grid pattern for retro feel
+                this.ctx.strokeStyle = '#0a3a0a';
+                this.ctx.lineWidth = 0.5;
+                
+                for (let x = 0; x <= this.CANVAS_WIDTH; x += this.TILE_SIZE) {
+                    this.ctx.beginPath();
+                    this.ctx.moveTo(x, 0);
+                    this.ctx.lineTo(x, this.CANVAS_HEIGHT);
+                    this.ctx.stroke();
+                }
+                
+                for (let y = 0; y <= this.CANVAS_HEIGHT; y += this.TILE_SIZE) {
+                    this.ctx.beginPath();
+                    this.ctx.moveTo(0, y);
+                    this.ctx.lineTo(this.CANVAS_WIDTH, y);
+                    this.ctx.stroke();
+                }
+                
+                // Add some decorative tiles
+                this.drawDecorations();
+            }
+            
+            drawDecorations() {
+                // Draw decorative elements from collision objects
+                this.collisionObjects.forEach(obj => {
+                    if (obj.type === 'tree') {
+                        // Simple tree
+                        this.ctx.fillStyle = '#8B4513'; // Brown trunk
+                        this.ctx.fillRect(obj.x - 2, obj.y + 4, 4, 8);
+                        this.ctx.fillStyle = '#228B22'; // Green leaves
+                        this.ctx.fillRect(obj.x - 6, obj.y - 4, 12, 12);
+                    } else if (obj.type === 'rock') {
+                        // Simple rock
+                        this.ctx.fillStyle = '#696969';
+                        this.ctx.fillRect(obj.x - 4, obj.y + 4, 8, 6);
+                        this.ctx.fillStyle = '#778899';
+                        this.ctx.fillRect(obj.x - 3, obj.y + 5, 6, 4);
+                    }
+                });
+                
+                // Draw interactive objects
+                this.drawInteractiveObjects();
+                
+                // Draw NPCs
+                if (this.npcs && this.npcs.length) {
+                    this.drawNPCs();
+                }
+                
+                // Draw enemies
+                this.drawEnemies();
+                
+                // Optional: Draw collision boxes for debugging (comment out for final)
+                // this.drawCollisionBoxes();
+            }
+            
+            drawInteractiveObjects() {
+                this.interactiveObjects.forEach(obj => {
+                    switch (obj.type) {
+                        case 'chest':
+                            if (!obj.opened) {
+                                // Closed chest
+                                this.ctx.fillStyle = '#8B4513'; // Brown
+                                this.ctx.fillRect(obj.x - 8, obj.y - 4, 16, 12);
+                                this.ctx.fillStyle = '#DAA520'; // Gold latch
+                                this.ctx.fillRect(obj.x - 2, obj.y - 2, 4, 4);
+                                // Highlight if nearby
+                                if (this.isNearPlayer(obj, 20)) {
+                                    this.ctx.strokeStyle = '#FFD700';
+                                    this.ctx.lineWidth = 2;
+                                    this.ctx.strokeRect(obj.x - 9, obj.y - 5, 18, 14);
+                                }
+                            } else {
+                                // Open chest
+                                this.ctx.fillStyle = '#8B4513';
+                                this.ctx.fillRect(obj.x - 8, obj.y - 4, 16, 12);
+                                this.ctx.fillStyle = '#654321'; // Darker interior
+                                this.ctx.fillRect(obj.x - 6, obj.y - 2, 12, 8);
+                                // Open lid
+                                this.ctx.fillStyle = '#8B4513';
+                                this.ctx.fillRect(obj.x - 8, obj.y - 12, 16, 8);
+                            }
+                            break;
+                            
+                        case 'sign':
+                            // Wooden sign post
+                            this.ctx.fillStyle = '#8B4513'; // Brown post
+                            this.ctx.fillRect(obj.x - 1, obj.y, 2, 12);
+                            this.ctx.fillStyle = '#DEB887'; // Light brown sign
+                            this.ctx.fillRect(obj.x - 6, obj.y - 4, 12, 8);
+                            // Highlight if nearby
+                            if (this.isNearPlayer(obj, 20)) {
+                                this.ctx.strokeStyle = '#FFD700';
+                                this.ctx.lineWidth = 2;
+                                this.ctx.strokeRect(obj.x - 7, obj.y - 5, 14, 10);
+                            }
+                            break;
+                            
+                        case 'coin':
+                            if (!obj.collected) {
+                                // Spinning gold coin effect
+                                const time = Date.now() * 0.005;
+                                const spinPhase = Math.sin(time) * 0.5 + 0.5;
+                                this.ctx.fillStyle = '#FFD700'; // Gold
+                                this.ctx.fillRect(obj.x - 4, obj.y - 4, 8 * spinPhase + 2, 8);
+                                // Sparkle effect
+                                if (Math.sin(time * 2) > 0.7) {
+                                    this.ctx.fillStyle = '#FFFF00';
+                                    this.ctx.fillRect(obj.x - 1, obj.y - 6, 2, 2);
+                                    this.ctx.fillRect(obj.x - 6, obj.y - 1, 2, 2);
+                                }
+                            }
+                            break;
+                        
+                        case 'herb':
+                            if (!obj.collected) {
+                                // Glowing magic herb
+                                const time = Date.now() * 0.003;
+                                const glow = Math.sin(time) * 0.3 + 0.7;
+                                
+                                // Herb base
+                                this.ctx.fillStyle = '#32CD32'; // Green
+                                this.ctx.fillRect(obj.x - 3, obj.y - 3, 6, 6);
+                                
+                                // Magic glow effect
+                                this.ctx.fillStyle = `rgba(0, 191, 255, ${glow})`;
+                                this.ctx.fillRect(obj.x - 4, obj.y - 4, 8, 8);
+                                this.ctx.fillRect(obj.x - 2, obj.y - 2, 4, 4);
+                                
+                                // Sparkle particles
+                                if (Math.sin(time * 3) > 0.8) {
+                                    this.ctx.fillStyle = '#87CEEB';
+                                    this.ctx.fillRect(obj.x - 1, obj.y - 7, 1, 1);
+                                    this.ctx.fillRect(obj.x + 3, obj.y - 2, 1, 1);
+                                    this.ctx.fillRect(obj.x - 4, obj.y + 2, 1, 1);
+                                }
+                            }
+                            break;
+                    }
+                });
+            }
+            
+            drawEnemies() {
+                this.enemies.forEach(enemy => {
+                    if (!enemy.alive) return;
+                    
+                    const ex = Math.floor(enemy.x);
+                    const ey = Math.floor(enemy.y);
+                    
+                    this.ctx.save();
+                    this.ctx.translate(ex, ey);
+                    
+                    // Enemy colors based on type
+                    let colors;
+                    if (enemy.type === 'goblin') {
+                        colors = {
+                            skin: '#8B4513',
+                            clothes: '#228B22',
+                            weapon: '#696969'
+                        };
+                    } else if (enemy.type === 'wolf') {
+                        colors = {
+                            body: '#8B4513',
+                            eyes: '#FF0000',
+                            mouth: '#000000'
+                        };
+                    } else if (enemy.type === 'troll') {
+                        colors = {
+                            skin: '#228B22',
+                            clothes: '#654321',
+                            weapon: '#8B4513'
+                        };
+                    }
+                    
+                    // Draw enemy based on type
+                    if (enemy.type === 'goblin') {
+                        // Goblin body
+                        this.ctx.fillStyle = colors.skin;
+                        this.ctx.fillRect(-4, -2, 8, 8);
+                        
+                        // Goblin head
+                        this.ctx.fillStyle = colors.skin;
+                        this.ctx.fillRect(-3, -8, 6, 6);
+                        
+                        // Goblin clothes
+                        this.ctx.fillStyle = colors.clothes;
+                        this.ctx.fillRect(-4, 6, 8, 4);
+                        
+                        // Goblin weapon
+                        this.ctx.fillStyle = colors.weapon;
+                        this.ctx.fillRect(-6, -1, 3, 2);
+                        
+                        // Goblin eyes
+                        this.ctx.fillStyle = '#FF0000';
+                        this.ctx.fillRect(-2, -6, 1, 1);
+                        this.ctx.fillRect(1, -6, 1, 1);
+                        
+                    } else if (enemy.type === 'wolf') {
+                        // Wolf body
+                        this.ctx.fillStyle = colors.body;
+                        this.ctx.fillRect(-6, -3, 12, 8);
+                        
+                        // Wolf head
+                        this.ctx.fillStyle = colors.body;
+                        this.ctx.fillRect(-4, -8, 8, 6);
+                        
+                        // Wolf ears
+                        this.ctx.fillStyle = colors.body;
+                        this.ctx.fillRect(-3, -10, 2, 3);
+                        this.ctx.fillRect(1, -10, 2, 3);
+                        
+                        // Wolf eyes
+                        this.ctx.fillStyle = colors.eyes;
+                        this.ctx.fillRect(-2, -6, 1, 1);
+                        this.ctx.fillRect(1, -6, 1, 1);
+                        
+                        // Wolf mouth
+                        this.ctx.fillStyle = colors.mouth;
+                        this.ctx.fillRect(-1, -3, 2, 1);
+                        
+                    } else if (enemy.type === 'troll') {
+                        // Troll body
+                        this.ctx.fillStyle = colors.skin;
+                        this.ctx.fillRect(-6, -2, 12, 10);
+                        
+                        // Troll head
+                        this.ctx.fillStyle = colors.skin;
+                        this.ctx.fillRect(-5, -10, 10, 8);
+                        
+                        // Troll clothes
+                        this.ctx.fillStyle = colors.clothes;
+                        this.ctx.fillRect(-6, 8, 12, 4);
+                        
+                        // Troll weapon (club)
+                        this.ctx.fillStyle = colors.weapon;
+                        this.ctx.fillRect(-8, -1, 4, 3);
+                        
+                        // Troll eyes
+                        this.ctx.fillStyle = '#FF0000';
+                        this.ctx.fillRect(-3, -7, 1, 1);
+                        this.ctx.fillRect(2, -7, 1, 1);
+                    }
+                    
+                    // Health bar above enemy
+                    const barWidth = 16;
+                    const barHeight = 2;
+                    const barX = -8;
+                    const barY = -12;
+                    
+                    // Health bar background
+                    this.ctx.fillStyle = '#333';
+                    this.ctx.fillRect(barX, barY, barWidth, barHeight);
+                    
+                    // Health bar
+                    const healthPercent = enemy.hp / enemy.maxHp;
+                    this.ctx.fillStyle = healthPercent > 0.5 ? '#4CAF50' : 
+                                       healthPercent > 0.25 ? '#FFC107' : '#F44336';
+                    this.ctx.fillRect(barX, barY, barWidth * healthPercent, barHeight);
+                    
+                    this.ctx.restore();
+                });
+            }
+            
+            isNearPlayer(obj, range) {
+                const distance = Math.sqrt(
+                    Math.pow(this.player.x - obj.x, 2) + 
+                    Math.pow(this.player.y - obj.y, 2)
+                );
+                return distance <= range;
+            }
+            
+            drawCollisionBoxes() {
+                // Debug function to visualize collision boxes
+                this.ctx.strokeStyle = '#FF0000';
+                this.ctx.lineWidth = 1;
+                
+                this.collisionObjects.forEach(obj => {
+                    if (obj.type !== 'wall') { // Don't draw wall collision boxes
+                        this.ctx.strokeRect(
+                            obj.x - obj.width / 2,
+                            obj.y - obj.height / 2,
+                            obj.width,
+                            obj.height
+                        );
+                    }
+                });
+                
+                // Draw player collision box
+                this.ctx.strokeStyle = '#00FF00';
+                this.ctx.strokeRect(
+                    this.player.x - this.player.width / 2,
+                    this.player.y - this.player.height / 2,
+                    this.player.width,
+                    this.player.height
+                );
+            }
+            
+            drawPlayer() {
+                const px = Math.floor(this.player.x);
+                const py = Math.floor(this.player.y);
+                
+                // Player colors - classic RPG hero
+                const colors = {
+                    skin: '#FDBCB4',
+                    hair: '#8B4513',
+                    tunic: '#4169E1',
+                    pants: '#8B4513',
+                    boots: '#654321'
+                };
+                
+                // Simple sprite animation based on direction and frame
+                this.ctx.save();
+                this.ctx.translate(px, py);
+                
+                // Body (tunic)
+                this.ctx.fillStyle = colors.tunic;
+                this.ctx.fillRect(-4, -2, 8, 8);
+                
+                // Head
+                this.ctx.fillStyle = colors.skin;
+                this.ctx.fillRect(-3, -8, 6, 6);
+                
+                // Hair
+                this.ctx.fillStyle = colors.hair;
+                this.ctx.fillRect(-3, -8, 6, 3);
+                
+                // Arms - animate with walking
+                this.ctx.fillStyle = colors.skin;
+                const armOffset = this.player.isMoving ? 
+                    (this.player.animFrame % 2 === 0 ? 1 : -1) : 0;
+                this.ctx.fillRect(-5, -1 + armOffset, 2, 5);
+                this.ctx.fillRect(3, -1 - armOffset, 2, 5);
+                
+                // Legs - animate with walking
+                this.ctx.fillStyle = colors.pants;
+                const legOffset = this.player.isMoving ? 
+                    (this.player.animFrame % 2 === 0 ? 1 : -1) : 0;
+                this.ctx.fillRect(-3, 6 + legOffset, 2, 4);
+                this.ctx.fillRect(1, 6 - legOffset, 2, 4);
+                
+                // Boots
+                this.ctx.fillStyle = colors.boots;
+                this.ctx.fillRect(-3, 9, 2, 2);
+                this.ctx.fillRect(1, 9, 2, 2);
+                
+                // Simple face based on direction
+                this.ctx.fillStyle = '#000';
+                if (this.player.direction === 'down' || this.player.direction === 'up') {
+                    // Eyes
+                    this.ctx.fillRect(-2, -6, 1, 1);
+                    this.ctx.fillRect(1, -6, 1, 1);
+                } else {
+                    // Side view - single eye
+                    const eyeX = this.player.direction === 'left' ? -1 : 0;
+                    this.ctx.fillRect(eyeX, -6, 1, 1);
+                }
+                
+                this.ctx.restore();
+            }
+            
+            render() {
+                // Clear canvas
+                this.ctx.clearRect(0, 0, this.CANVAS_WIDTH, this.CANVAS_HEIGHT);
+                
+                // Draw game world
+                this.drawTileBackground();
+                this.drawPlayer();
+                
+                // Draw UI overlay
+                this.drawUI();
+            }
+            
+            drawUI() {
+                // Simple health bar in corner
+                const barWidth = 100;
+                const barHeight = 6;
+                const x = 10;
+                const y = 10;
+                
+                // Background
+                this.ctx.fillStyle = '#333';
+                this.ctx.fillRect(x, y, barWidth, barHeight);
+                
+                // Health bar
+                const healthPercent = this.player.hp / this.player.maxHp;
+                this.ctx.fillStyle = healthPercent > 0.5 ? '#4CAF50' : 
+                                   healthPercent > 0.25 ? '#FFC107' : '#F44336';
+                this.ctx.fillRect(x, y, barWidth * healthPercent, barHeight);
+                
+                // HP text
+                this.ctx.fillStyle = '#FFF';
+                this.ctx.font = '8px monospace';
+                this.ctx.fillText(`HP: ${this.player.hp}/${this.player.maxHp}`, x, y + 18);
+                
+                // Gold counter
+                this.ctx.fillText(`Gold: ${this.inventory.gold}`, x, y + 30);
+                
+                // Experience and level
+                this.ctx.fillText(`Level: ${this.player.level} | EXP: ${this.player.exp}/${this.player.expToNext}`, x, y + 42);
+                
+                // Combat stats
+                this.ctx.fillText(`ATK: ${this.player.attack} | DEF: ${this.player.defense}`, x, y + 54);
+                
+                // Interaction prompt
+                const nearbyInteractive = this.interactiveObjects.find(obj => 
+                    this.isNearPlayer(obj, 20) && (obj.type !== 'coin' || !obj.collected) && (obj.type !== 'herb' || !obj.collected)
+                );
+                const nearbyNPC = (this.npcs || []).find(npc => this.isNearPlayer(npc, 20));
+                
+                if ((nearbyInteractive || nearbyNPC) && !this.showingMessage) {
+                    this.ctx.fillStyle = '#FFD700';
+                    this.ctx.font = '10px monospace';
+                    const promptText = 'Press SPACE to interact';
+                    const textWidth = this.ctx.measureText(promptText).width;
+                    this.ctx.fillText(
+                        promptText, 
+                        this.CANVAS_WIDTH - textWidth - 10, 
+                        this.CANVAS_HEIGHT - 10
+                    );
+                }
+                
+                // Show Y/N prompt for quests
+                if (this.awaitingInput) {
+                    this.ctx.fillStyle = '#FFD700';
+                    this.ctx.font = '10px monospace';
+                    const promptText = 'Press Y for Yes, N for No';
+                    const textWidth = this.ctx.measureText(promptText).width;
+                    this.ctx.fillText(
+                        promptText, 
+                        (this.CANVAS_WIDTH - textWidth) / 2, 
+                        this.CANVAS_HEIGHT - 30
+                    );
+                }
+                
+                // Combat UI
+                if (this.inCombat) {
+                    this.drawCombatUI();
+                }
+                
+                // Message box
+                if (this.showingMessage) {
+                    this.drawMessageBox();
+                }
+            }
+            
+            drawMessageBox() {
+                const boxWidth = 300;
+                const boxHeight = 80;
+                const boxX = (this.CANVAS_WIDTH - boxWidth) / 2;
+                const boxY = this.CANVAS_HEIGHT - boxHeight - 20;
+                
+                // Message box background
+                this.ctx.fillStyle = '#000';
+                this.ctx.fillRect(boxX, boxY, boxWidth, boxHeight);
+                this.ctx.strokeStyle = '#FFF';
+                this.ctx.lineWidth = 2;
+                this.ctx.strokeRect(boxX, boxY, boxWidth, boxHeight);
+                
+                // Message text
+                this.ctx.fillStyle = '#FFF';
+                this.ctx.font = '12px monospace';
+                
+                this.messageLines.forEach((line, index) => {
+                    this.ctx.fillText(line, boxX + 10, boxY + 20 + (index * 16));
+                });
+                
+                // Continue prompt
+                this.ctx.fillStyle = '#AAA';
+                this.ctx.font = '10px monospace';
+                this.ctx.fillText('Press SPACE to continue...', boxX + 10, boxY + boxHeight - 10);
+            }
+            
+            drawCombatUI() {
+                // Combat background overlay
+                this.ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                this.ctx.fillRect(0, 0, this.CANVAS_WIDTH, this.CANVAS_HEIGHT);
+                
+                // Combat panel
+                const panelWidth = 300;
+                const panelHeight = 200;
+                const panelX = (this.CANVAS_WIDTH - panelWidth) / 2;
+                const panelY = (this.CANVAS_HEIGHT - panelHeight) / 2;
+                
+                // Panel background
+                this.ctx.fillStyle = '#000';
+                this.ctx.fillRect(panelX, panelY, panelWidth, panelHeight);
+                this.ctx.strokeStyle = '#FFF';
+                this.ctx.lineWidth = 2;
+                this.ctx.strokeRect(panelX, panelY, panelWidth, panelHeight);
+                
+                // Combat title
+                this.ctx.fillStyle = '#FF0000';
+                this.ctx.font = '16px monospace';
+                this.ctx.textAlign = 'center';
+                this.ctx.fillText('BATTLE!', panelX + panelWidth / 2, panelY + 20);
+                this.ctx.textAlign = 'left';
+                
+                // Enemy info
+                if (this.currentEnemy) {
+                    this.ctx.fillStyle = '#FFF';
+                    this.ctx.font = '12px monospace';
+                    this.ctx.fillText(`${this.currentEnemy.name}`, panelX + 10, panelY + 40);
+                    this.ctx.fillText(`HP: ${this.currentEnemy.hp}/${this.currentEnemy.maxHp}`, panelX + 10, panelY + 55);
+                    
+                    // Enemy health bar
+                    const enemyBarWidth = 200;
+                    const enemyBarHeight = 8;
+                    const enemyBarX = panelX + 10;
+                    const enemyBarY = panelY + 65;
+                    
+                    this.ctx.fillStyle = '#333';
+                    this.ctx.fillRect(enemyBarX, enemyBarY, enemyBarWidth, enemyBarHeight);
+                    
+                    const enemyHealthPercent = this.currentEnemy.hp / this.currentEnemy.maxHp;
+                    this.ctx.fillStyle = enemyHealthPercent > 0.5 ? '#4CAF50' : 
+                                       enemyHealthPercent > 0.25 ? '#FFC107' : '#F44336';
+                    this.ctx.fillRect(enemyBarX, enemyBarY, enemyBarWidth * enemyHealthPercent, enemyBarHeight);
+                }
+                
+                // Player info
+                this.ctx.fillStyle = '#FFF';
+                this.ctx.font = '12px monospace';
+                this.ctx.fillText(`Your HP: ${this.player.hp}/${this.player.maxHp}`, panelX + 10, panelY + 85);
+                
+                // Player health bar
+                const playerBarWidth = 200;
+                const playerBarHeight = 8;
+                const playerBarX = panelX + 10;
+                const playerBarY = panelY + 95;
+                
+                this.ctx.fillStyle = '#333';
+                this.ctx.fillRect(playerBarX, playerBarY, playerBarWidth, playerBarHeight);
+                
+                const playerHealthPercent = this.player.hp / this.player.maxHp;
+                this.ctx.fillStyle = playerHealthPercent > 0.5 ? '#4CAF50' : 
+                                   playerHealthPercent > 0.25 ? '#FFC107' : '#F44336';
+                this.ctx.fillRect(playerBarX, playerBarY, playerBarWidth * playerHealthPercent, playerBarHeight);
+                
+                // Combat actions
+                this.ctx.fillStyle = '#FFF';
+                this.ctx.font = '12px monospace';
+                this.ctx.fillText('Actions:', panelX + 10, panelY + 115);
+                
+                this.combatActions.forEach((action, index) => {
+                    if (index === this.selectedAction) {
+                        this.ctx.fillStyle = '#FFD700';
+                        this.ctx.fillText(`> ${action}`, panelX + 20, panelY + 130 + (index * 15));
+                    } else {
+                        this.ctx.fillStyle = '#FFF';
+                        this.ctx.fillText(`  ${action}`, panelX + 20, panelY + 130 + (index * 15));
+                    }
+                });
+                
+                // Combat log
+                this.ctx.fillStyle = '#AAA';
+                this.ctx.font = '10px monospace';
+                this.ctx.fillText('Combat Log:', panelX + 10, panelY + 170);
+                
+                // Show last 2 combat log entries
+                const recentLogs = this.combatLog.slice(-2);
+                recentLogs.forEach((log, index) => {
+                    this.ctx.fillText(log, panelX + 10, panelY + 185 + (index * 12));
+                });
+                
+                // Instructions
+                this.ctx.fillStyle = '#FFD700';
+                this.ctx.font = '10px monospace';
+                this.ctx.textAlign = 'center';
+                this.ctx.fillText('WASD: Select Action | SPACE: Execute', panelX + panelWidth / 2, panelY + panelHeight - 5);
+                this.ctx.textAlign = 'left';
+            }
+            
+            gameLoop(timestamp = 0) {
+                this.handleInput();
+                this.updateAnimation(timestamp);
+                this.render();
+                
+                // Update combat cooldown
+                if (this.combatCooldown > 0) {
+                    this.combatCooldown--;
+                }
+                
+                requestAnimationFrame((ts) => this.gameLoop(ts));
+            }
+        }
+        
+        // Start the game when page loads
+        window.addEventListener('load', () => {
+            new RetroRPG();
+        });
+    </script>
+</body>
+</html>
